@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="el">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>VR Minoan Museum</title>
+  <script src="https://aframe.io/releases/1.5.0/aframe.min.js"></script>
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; font-family: system-ui, sans-serif; }
+    .hud {
+      position: fixed; inset: 0 auto auto 0; z-index: 10; padding: 10px 12px; color: #fff;
+      background: rgba(0,0,0,.45); margin: 10px; border-radius: 12px; max-width: 360px;
+      line-height: 1.35; font-size: 14px; backdrop-filter: blur(6px);
+    }
+    .enter-vr-note { font-weight: 700; color: #ffe08a; }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <div><strong>Μινωικό Ψηφιακό Μουσείο</strong></div>
+    <div class="enter-vr-note">Πάτησε ENTER VR για χρήση με VR μάσκα/Cardboard.</div>
+    <div>Κοίτα ένα hotspot ή ένα έκθεμα για 2 δευτερόλεπτα για μεταφορά.</div>
+  </div>
+
+  <a-scene
+    renderer="colorManagement: true; physicallyCorrectLights: true; antialias: true"
+    background="color: #4c0014"
+    vr-mode-ui="enabled: true"
+    device-orientation-permission-ui="enabled: true"
+    loading-screen="dotsColor: #d5b26f; backgroundColor: #4c0014">
+
+    <a-assets timeout="300000">
+      <img id="marble" src="assets/marble.jpg" crossorigin="anonymous" />
+      <img id="poster1" src="assets/poster1.jpeg" crossorigin="anonymous" />
+      <img id="poster2" src="assets/poster2.jpeg" crossorigin="anonymous" />
+      <img id="poster3" src="assets/poster3.png" crossorigin="anonymous" />
+
+      <a-asset-item id="geomvase" src="assets/minoan_geometric_vase.glb"></a-asset-item>
+      <a-asset-item id="phaistos" src="assets/phaistos_disc.glb"></a-asset-item>
+      <a-asset-item id="floral" src="assets/floral_style_rhyton.glb"></a-asset-item>
+      <a-asset-item id="pithos" src="assets/pithos.glb"></a-asset-item>
+      <a-asset-item id="marine" src="assets/marine_style_rhyton.glb"></a-asset-item>
+      <a-asset-item id="octopus" src="assets/minoan_octopus_stirrup_jar.glb"></a-asset-item>
+      <a-asset-item id="bulls" src="assets/bulls_head_rhyton.glb"></a-asset-item>
+      <a-asset-item id="wallart" src="assets/wall.glb"></a-asset-item>
+    </a-assets>
+
+    <a-entity light="type: ambient; intensity: 1.0; color: #ffffff"></a-entity>
+    <a-entity light="type: directional; intensity: 0.85; color: #fff1dc" position="5 8 3"></a-entity>
+    <a-entity light="type: directional; intensity: 0.5; color: #dde7ff" position="-6 7 -4"></a-entity>
+
+    <a-entity id="cameraRig" position="0 1.6 10">
+      <a-camera look-controls wasd-controls-enabled="false">
+        <a-cursor
+          fuse="true"
+          fuse-timeout="2000"
+          raycaster="objects: .clickable"
+          geometry="primitive: ring; radiusInner: 0.008; radiusOuter: 0.014"
+          material="color: #ffffff; shader: flat; opacity: 0.9"
+          position="0 0 -1"></a-cursor>
+      </a-camera>
+    </a-entity>
+
+    <a-plane position="0 0 0" rotation="-90 0 0" width="30" height="24" material="src: #marble; repeat: 12 10; roughness: 1; metalness: 0"></a-plane>
+    <a-box position="0 3 -12" width="30" height="6" depth="0.2" material="color: #6b001d"></a-box>
+    <a-box position="0 3 12" width="30" height="6" depth="0.2" material="color: #6b001d"></a-box>
+    <a-box position="-15 3 0" width="0.2" height="6" depth="24" material="color: #6b001d"></a-box>
+    <a-box position="15 3 0" width="0.2" height="6" depth="24" material="color: #6b001d"></a-box>
+    <a-plane position="0 6 0" rotation="90 0 0" width="30" height="24" material="color: #d7d7d7"></a-plane>
+
+    <a-entity id="corridorHotspots"></a-entity>
+    <a-entity id="museum"></a-entity>
+    <a-entity id="wallArt"></a-entity>
+    <a-entity id="posters"></a-entity>
+  </a-scene>
+<script>
+AFRAME.registerComponent('gaze-teleport', {
+  schema: { x: {default: 0}, y: {default: 1.6}, z: {default: 0} },
+  init() {
+    this.el.addEventListener('click', () => {
+      const rig = document.querySelector('#cameraRig');
+      if (!rig) return;
+      rig.setAttribute('animation__teleport', {
+        property: 'position', to: `${this.data.x} ${this.data.y} ${this.data.z}`,
+        dur: 650, easing: 'easeInOutQuad'
+      });
+    });
+  }
+});
+
+function computeLocalBox(root) {
+  root.updateMatrixWorld(true);
+  const invRoot = new THREE.Matrix4().copy(root.matrixWorld).invert();
+  const box = new THREE.Box3();
+  const temp = new THREE.Box3();
+  let found = false;
+  root.traverse((obj) => {
+    if (!obj.isMesh || !obj.geometry) return;
+    if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox();
+    const localMatrix = new THREE.Matrix4().multiplyMatrices(invRoot, obj.matrixWorld);
+    temp.copy(obj.geometry.boundingBox).applyMatrix4(localMatrix);
+    if (!found) { box.copy(temp); found = true; } else { box.union(temp); }
+  });
+  return found ? box : null;
+}
+
+AFRAME.registerComponent('fit-on-pedestal', {
+  schema: {
+    pedestalHeight: {default: 1.24},
+    maxHeight: {default: 2.45},
+    maxWidth: {default: 1.45},
+    rotX: {default: 0}, rotY: {default: 0}, rotZ: {default: 0}
+  },
+  init() {
+    this.el.addEventListener('model-loaded', () => {
+      const model = this.el.getObject3D('mesh');
+      if (!model) return;
+      model.position.set(0,0,0);
+      model.scale.set(1,1,1);
+      model.rotation.set(
+        THREE.MathUtils.degToRad(this.data.rotX),
+        THREE.MathUtils.degToRad(this.data.rotY),
+        THREE.MathUtils.degToRad(this.data.rotZ)
+      );
+      let box = computeLocalBox(model);
+      if (!box) return;
+      const size = new THREE.Vector3();
+      box.getSize(size);
+      const scale = Math.min(
+        this.data.maxWidth / Math.max(size.x, 0.001),
+        this.data.maxHeight / Math.max(size.y, 0.001),
+        this.data.maxWidth / Math.max(size.z, 0.001)
+      );
+      model.scale.setScalar(scale);
+      box = computeLocalBox(model);
+      if (!box) return;
+      const center = new THREE.Vector3();
+      box.getCenter(center);
+      model.position.set(-center.x, this.data.pedestalHeight - box.min.y + 0.02, -center.z);
+    });
+  }
+});
+
+AFRAME.registerComponent('fit-on-wall-painting', {
+  schema: {
+    maxHeight: {default: 4.2},
+    maxWidth: {default: 7.6},
+    depthOffset: {default: 0.06},
+    rotX: {default: 0}, rotY: {default: 0}, rotZ: {default: 0}
+  },
+  init() {
+    this.el.addEventListener('model-loaded', () => {
+      const model = this.el.getObject3D('mesh');
+      if (!model) return;
+      model.position.set(0,0,0);
+      model.scale.set(1,1,1);
+      model.rotation.set(
+        THREE.MathUtils.degToRad(this.data.rotX),
+        THREE.MathUtils.degToRad(this.data.rotY),
+        THREE.MathUtils.degToRad(this.data.rotZ)
+      );
+      let box = computeLocalBox(model);
+      if (!box) return;
+      const size = new THREE.Vector3();
+      box.getSize(size);
+      const scale = Math.min(
+        this.data.maxWidth / Math.max(size.x, 0.001),
+        this.data.maxHeight / Math.max(size.y, 0.001),
+        1.0 / Math.max(size.z, 0.001)
+      );
+      model.scale.setScalar(scale);
+      box = computeLocalBox(model);
+      if (!box) return;
+      const center = new THREE.Vector3();
+      box.getCenter(center);
+      model.position.set(-center.x, -center.y, -box.min.z + this.data.depthOffset);
+    });
+  }
+});
+
+function addText(parent, text, position, rotation) {
+  const t = document.createElement('a-text');
+  t.setAttribute('value', text);
+  t.setAttribute('align', 'center');
+  t.setAttribute('color', '#fff6ec');
+  t.setAttribute('width', '4.2');
+  t.setAttribute('position', position);
+  t.setAttribute('rotation', rotation);
+  t.setAttribute('side', 'double');
+  parent.appendChild(t);
+}
+
+function addHotspot(parent, pos, teleportTo) {
+  const spot = document.createElement('a-cylinder');
+  spot.setAttribute('class', 'clickable');
+  spot.setAttribute('height', '0.05');
+  spot.setAttribute('radius', '0.35');
+  spot.setAttribute('position', `${pos.x} 0.03 ${pos.z}`);
+  spot.setAttribute('material', 'color: #2e78ff; opacity: 0.65; emissive: #2e78ff; emissiveIntensity: 0.25');
+  spot.setAttribute('gaze-teleport', `x:${teleportTo.x}; y:1.6; z:${teleportTo.z}`);
+  parent.appendChild(spot);
+
+  const ring = document.createElement('a-ring');
+  ring.setAttribute('rotation', '-90 0 0');
+  ring.setAttribute('position', `${pos.x} 0.055 ${pos.z}`);
+  ring.setAttribute('radius-inner', '0.22');
+  ring.setAttribute('radius-outer', '0.30');
+  ring.setAttribute('material', 'color: #ffffff; opacity: 0.95; side: double');
+  parent.appendChild(ring);
+}
+
+function addExhibitFocus(parent, x, z, teleportTo) {
+  const hit = document.createElement('a-cylinder');
+  hit.setAttribute('class', 'clickable');
+  hit.setAttribute('visible', 'false');
+  hit.setAttribute('position', `${x} 1.6 ${z}`);
+  hit.setAttribute('height', '3.6');
+  hit.setAttribute('radius', '1.25');
+  hit.setAttribute('gaze-teleport', `x:${teleportTo.x}; y:1.6; z:${teleportTo.z}`);
+  parent.appendChild(hit);
+}
+
+const exhibits = [
+  {name: 'Minoan Geometric Vase', asset: '#geomvase', pos: [-10, -5], maxHeight: 2.2, maxWidth: 1.35},
+  {name: 'Phaistos Disc', asset: '#phaistos', pos: [-3.3, -5], maxHeight: 1.9, maxWidth: 1.35},
+  {name: 'Floral Style Rhyton', asset: '#floral', pos: [3.3, -5], maxHeight: 2.35, maxWidth: 1.35},
+  {name: 'Pithos', asset: '#pithos', pos: [10, -5], maxHeight: 2.45, maxWidth: 1.35},
+  {name: 'Marine Style Rhyton', asset: '#marine', pos: [-10, 4], maxHeight: 2.35, maxWidth: 1.35},
+  {name: 'Octopus Stirrup Jar', asset: '#octopus', pos: [3.3, 4], maxHeight: 2.1, maxWidth: 1.35},
+  {name: 'Minoan Bulls Head Rhyton', asset: '#bulls', pos: [10, 4], maxHeight: 2.25, maxWidth: 1.35}
+];
+
+const museum = document.querySelector('#museum');
+exhibits.forEach((item) => {
+  const [x, z] = item.pos;
+  const group = document.createElement('a-entity');
+  group.setAttribute('position', `${x} 0 ${z}`);
+
+  const pedestal = document.createElement('a-box');
+  pedestal.setAttribute('position', '0 0.6 0');
+  pedestal.setAttribute('width', '1.8');
+  pedestal.setAttribute('height', '1.2');
+  pedestal.setAttribute('depth', '1.8');
+  pedestal.setAttribute('material', 'color: #efe8dc; roughness: 1; metalness: 0.05');
+  group.appendChild(pedestal);
+
+  const trim = document.createElement('a-box');
+  trim.setAttribute('position', '0 1.215 0');
+  trim.setAttribute('width', '1.95');
+  trim.setAttribute('height', '0.06');
+  trim.setAttribute('depth', '1.95');
+  trim.setAttribute('material', 'color: #b29463');
+  group.appendChild(trim);
+
+  addText(group, item.name, '0 0.72 0.93', '0 0 0');
+  addText(group, item.name, '0 0.72 -0.93', '0 180 0');
+  addText(group, item.name, '0.93 0.72 0', '0 -90 0');
+  addText(group, item.name, '-0.93 0.72 0', '0 90 0');
+
+  const faceToCenterY = Math.atan2(-x, -z) * 180 / Math.PI;
+  const orientWrap = document.createElement('a-entity');
+  orientWrap.setAttribute('rotation', `0 ${faceToCenterY} 0`);
+
+  const model = document.createElement('a-entity');
+  model.setAttribute('gltf-model', item.asset);
+  model.setAttribute('fit-on-pedestal', `pedestalHeight: 1.24; maxHeight: ${item.maxHeight}; maxWidth: ${item.maxWidth}`);
+  orientWrap.appendChild(model);
+  group.appendChild(orientWrap);
+
+  const dirs = [{dx:0,dz:1},{dx:0,dz:-1},{dx:1,dz:0},{dx:-1,dz:0}];
+  dirs.forEach((d) => {
+    const medium = {x:d.dx*2.15, z:d.dz*2.15};
+    const near = {x:d.dx*1.25, z:d.dz*1.25};
+    addHotspot(group, medium, {x:x+medium.x, z:z+medium.z});
+    addHotspot(group, near, {x:x+near.x, z:z+near.z});
+  });
+  addExhibitFocus(group, 0, 0, {x, z: z + 1.35});
+  museum.appendChild(group);
+});
+
+const wallArt = document.querySelector('#wallArt');
+const wallAnchor = document.createElement('a-entity');
+wallAnchor.setAttribute('position', '10.8 3.0 -11.72');
+wallAnchor.setAttribute('rotation', '0 180 0');
+wallArt.appendChild(wallAnchor);
+
+const frame = document.createElement('a-plane');
+frame.setAttribute('position', '0 0 -0.025');
+frame.setAttribute('width', '8.1');
+frame.setAttribute('height', '4.7');
+frame.setAttribute('material', 'color: #d7c39a; side: double');
+wallAnchor.appendChild(frame);
+
+const matte = document.createElement('a-plane');
+matte.setAttribute('position', '0 0 -0.015');
+matte.setAttribute('width', '7.85');
+matte.setAttribute('height', '4.45');
+matte.setAttribute('material', 'color: #f2eadf; side: double');
+wallAnchor.appendChild(matte);
+
+const wallModel = document.createElement('a-entity');
+wallModel.setAttribute('gltf-model', '#wallart');
+wallModel.setAttribute('fit-on-wall-painting', 'maxWidth: 7.5; maxHeight: 4.1');
+wallAnchor.appendChild(wallModel);
+
+const wallLabel = document.createElement('a-text');
+wallLabel.setAttribute('value', 'Wall');
+wallLabel.setAttribute('align', 'center');
+wallLabel.setAttribute('color', '#fff6ec');
+wallLabel.setAttribute('width', '3');
+wallLabel.setAttribute('position', '10.8 0.9 -11.55');
+wallLabel.setAttribute('rotation', '0 180 0');
+wallArt.appendChild(wallLabel);
+
+const wallFocus = document.createElement('a-plane');
+wallFocus.setAttribute('class', 'clickable');
+wallFocus.setAttribute('visible', 'false');
+wallFocus.setAttribute('position', '10.8 3.0 -10.9');
+wallFocus.setAttribute('width', '8.2');
+wallFocus.setAttribute('height', '4.8');
+wallFocus.setAttribute('gaze-teleport', 'x:10.8; y:1.6; z:-8.8');
+wallArt.appendChild(wallFocus);
+addHotspot(wallArt, {x:10.8, z:-9.7}, {x:10.8, z:-8.8});
+
+const corridorHotspots = [
+  {x:0, z:10.3}, {x:-12.2, z:8.2}, {x:12.2, z:8.2},
+  {x:-12.2, z:-0.5}, {x:12.2, z:-0.5}, {x:0, z:-9.5},
+  {x:-6.5, z:-0.5}, {x:6.5, z:-0.5}, {x:0, z:3.8}
+];
+const corridorContainer = document.querySelector('#corridorHotspots');
+corridorHotspots.forEach(p => addHotspot(corridorContainer, p, p));
+
+const posters = document.querySelector('#posters');
+[
+  {src:'#poster1', pos:'-7 3.1 -11.88', rot:'0 0 0', w:'5.4', h:'3.05'},
+  {src:'#poster2', pos:'0 3.2 -11.88', rot:'0 0 0', w:'4.4', h:'3.3'},
+  {src:'#poster3', pos:'-14.88 3 6', rot:'0 90 0', w:'2.2', h:'4.2'},
+  {src:'#poster1', pos:'14.88 3.1 0', rot:'0 -90 0', w:'5.4', h:'3.05'},
+  {src:'#poster2', pos:'-5.5 3.2 11.88', rot:'0 180 0', w:'4.4', h:'3.3'},
+  {src:'#poster3', pos:'5.5 3 11.88', rot:'0 180 0', w:'2.2', h:'4.2'}
+].forEach(p => {
+  const plane = document.createElement('a-plane');
+  plane.setAttribute('src', p.src);
+  plane.setAttribute('position', p.pos);
+  plane.setAttribute('rotation', p.rot);
+  plane.setAttribute('width', p.w);
+  plane.setAttribute('height', p.h);
+  plane.setAttribute('material', 'shader: flat; transparent: true; side: double');
+  posters.appendChild(plane);
+});
+</script>
+</body>
+</html>
